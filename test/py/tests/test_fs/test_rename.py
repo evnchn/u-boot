@@ -370,3 +370,18 @@ class TestRename(object):
                 'setenv filesize'])
             assert(md5val['test11'] in ''.join(output))
             assert_fs_integrity(fs_type, fs_img)
+
+    def test_rename12(self, ubman, fs_obj_rename):
+        """
+        Test Case 12 - the new name keeps its upper and lower case letters
+        """
+        fs_type, fs_img, _ = fs_obj_rename
+        with ubman.log.section('Test Case 12 - rename keeps case'):
+            d = 'test12'
+            output = ubman.run_command_list([
+                'host bind 0 %s' % fs_img,
+                'mv host 0:0 %s/file1 %s/MixedCase.TXT' % (d, d),
+                'ls host 0:0 %s' % d,
+            ])
+            assert('MixedCase.TXT' in ''.join(output))
+            assert_fs_integrity(fs_type, fs_img)

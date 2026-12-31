@@ -593,6 +593,10 @@ def fs_obj_rename(request, u_boot_config):
         new_rand_file('%s/test11/dir1/file1' % mount_dir)
         md5val['test11'] = file_hash('%s/test11/dir1/file1' % mount_dir)
 
+        # Test Case 12
+        check_call('mkdir -p %s/test12' % mount_dir, shell=True)
+        new_rand_file('%s/test12/file1' % mount_dir)
+
         fsh.mk_fs()
 
     except CalledProcessError:

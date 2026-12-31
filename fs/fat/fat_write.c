@@ -2132,7 +2132,7 @@ int fat_rename(const char *old_path, const char *new_path)
 		if (ret)
 			goto exit;
 
-		ret = create_link(new_itr, l_new_basename, old_clust,
+		ret = create_link(new_itr, new_basename, old_clust,
 				  old_itr->dent->size,
 				  old_itr->dent->attr | ATTR_ARCH);
 		if (ret)
