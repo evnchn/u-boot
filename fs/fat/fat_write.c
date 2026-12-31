@@ -2078,8 +2078,15 @@ int fat_rename(const char *old_path, const char *new_path)
 		/* store cluster of new_path since it may need to be deleted */
 		new_clust = START(new_itr->dent);
 
-		/* old_path is new_path, noop */
-		if (old_clust == new_clust) {
+		/*
+		 * old_path is new_path, noop. Empty files have no cluster to
+		 * tell them apart, so compare the directory entries instead.
+		 */
+		if (old_clust == new_clust &&
+		    (old_clust ||
+		     (old_itr->start_clust == new_itr->start_clust &&
+		      old_itr->clust == new_itr->clust &&
+		      old_itr->remaining == new_itr->remaining))) {
 			ret = 0;
 			goto exit;
 		}

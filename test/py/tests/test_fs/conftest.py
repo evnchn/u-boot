@@ -597,6 +597,11 @@ def fs_obj_rename(request, u_boot_config):
         check_call('mkdir -p %s/test12' % mount_dir, shell=True)
         new_rand_file('%s/test12/file1' % mount_dir)
 
+        # Test Case 13
+        check_call('mkdir -p %s/test13' % mount_dir, shell=True)
+        check_call('touch %s/test13/empty1' % mount_dir, shell=True)
+        check_call('touch %s/test13/empty2' % mount_dir, shell=True)
+
         fsh.mk_fs()
 
     except CalledProcessError:

@@ -385,3 +385,19 @@ class TestRename(object):
             ])
             assert('MixedCase.TXT' in ''.join(output))
             assert_fs_integrity(fs_type, fs_img)
+
+    def test_rename13(self, ubman, fs_obj_rename):
+        """
+        Test Case 13 - rename an empty file to an existing empty file
+        """
+        fs_type, fs_img, _ = fs_obj_rename
+        with ubman.log.section('Test Case 13 - rename empty to empty file'):
+            d = 'test13'
+            output = ubman.run_command_list([
+                'host bind 0 %s' % fs_img,
+                'mv host 0:0 %s/empty1 %s/empty2' % (d, d),
+                'ls host 0:0 %s' % d,
+            ])
+            assert('empty1' not in ''.join(output))
+            assert('empty2' in ''.join(output))
+            assert_fs_integrity(fs_type, fs_img)
