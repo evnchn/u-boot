@@ -552,23 +552,57 @@ static int set_fatent_value(fsdata *mydata, __u32 entry, __u32 entry_value)
 	return 0;
 }
 
+/**
+ * fat_end_cluster() - get number of the first cluster beyond the volume
+ *
+ * The FAT may have room for more entries than the volume has clusters.
+ * data_begin is where cluster 0 would be, so no offset of 2 is needed here.
+ *
+ * @mydata:	filesystem parameters
+ * Return:	last valid cluster number + 1
+ */
+static __u32 fat_end_cluster(fsdata *mydata)
+{
+	return (mydata->total_sect - mydata->data_begin) / mydata->clust_size;
+}
+
+/**
+ * find_empty_cluster() - find a free cluster
+ *
+ * Search from @entry to the end of the volume, then from its start.
+ *
+ * @mydata:	filesystem parameters
+ * @entry:	cluster after which to start, never returned itself
+ * Return:	cluster number, 0 if the volume is full
+ */
+static __u32 find_empty_cluster(fsdata *mydata, __u32 entry)
+{
+	__u32 end = fat_end_cluster(mydata);
+	__u32 i;
+
+	for (i = entry + 1; i < end; i++) {
+		if (!get_fatent(mydata, i))
+			return i;
+	}
+	for (i = 3; i < entry; i++) {
+		if (!get_fatent(mydata, i))
+			return i;
+	}
+
+	return 0;
+}
+
 /*
  * Determine the next free cluster after 'entry' in a FAT (12/16/32) table
  * and link it to 'entry'. EOC marker is not set on returned entry.
+ * Return 0 if the volume is full.
  */
 static __u32 determine_fatent(fsdata *mydata, __u32 entry)
 {
-	__u32 next_fat, next_entry = entry + 1;
+	__u32 next_entry = find_empty_cluster(mydata, entry);
 
-	while (1) {
-		next_fat = get_fatent(mydata, next_entry);
-		if (next_fat == 0) {
-			/* found free entry, link to entry */
-			set_fatent_value(mydata, entry, next_entry);
-			break;
-		}
-		next_entry++;
-	}
+	if (next_entry)
+		set_fatent_value(mydata, entry, next_entry);
 	debug("FAT%d: entry: %08x, entry_value: %04x\n",
 	       mydata->fatsize, entry, next_entry);
 
@@ -810,28 +844,11 @@ get_set_cluster(fsdata *mydata, __u32 clustnum, loff_t pos, __u8 *buffer,
 	return 0;
 }
 
-/*
- * Find the first empty cluster
- */
-static int find_empty_cluster(fsdata *mydata)
-{
-	__u32 fat_val, entry = 3;
-
-	while (1) {
-		fat_val = get_fatent(mydata, entry);
-		if (fat_val == 0)
-			break;
-		entry++;
-	}
-
-	return entry;
-}
-
 /**
  * new_dir_table() - allocate a cluster for additional directory entries
  *
  * @itr:	directory iterator
- * Return:	0 on success, -EIO otherwise
+ * Return:	0 on success, -errno otherwise
  */
 static int new_dir_table(fat_itr *itr)
 {
@@ -840,7 +857,9 @@ static int new_dir_table(fat_itr *itr)
 	int dir_oldclust = itr->clust;
 	unsigned int bytesperclust = mydata->clust_size * mydata->sect_size;
 
-	dir_newclust = find_empty_cluster(mydata);
+	dir_newclust = find_empty_cluster(mydata, 2);
+	if (!dir_newclust)
+		return -ENOSPC;
 
 	/*
 	 * Flush before updating FAT to ensure valid directory structure
@@ -906,27 +925,34 @@ static void set_start_cluster(const fsdata *mydata, dir_entry *dentptr,
 	dentptr->start = cpu_to_le16(start_cluster & 0xffff);
 }
 
-/*
- * Check whether adding a file makes the file system to
- * exceed the size of the block device
- * Return -1 when overflow occurs, otherwise return 0
+/**
+ * check_free_space() - check that a file can be stored
+ *
+ * @mydata:	filesystem parameters
+ * @clust:	first cluster of the file, 0 if it has none
+ * @size:	size of the file after writing
+ * Return:	0 if there is enough space, -ENOSPC otherwise
  */
-static int check_overflow(fsdata *mydata, __u32 clustnum, loff_t size)
+static int check_free_space(fsdata *mydata, __u32 clust, u64 size)
 {
-	__u32 startsect, sect_num, offset;
+	unsigned int bytesperclust = mydata->clust_size * mydata->sect_size;
+	__u32 need = lldiv(size + bytesperclust - 1, bytesperclust);
+	__u32 end = fat_end_cluster(mydata);
 
-	if (clustnum > 0)
-		startsect = clust_to_sect(mydata, clustnum);
-	else
-		startsect = mydata->rootdir_sect;
+	/* clusters which the file already has */
+	for (; need && !CHECK_CLUST(clust, mydata->fatsize); need--)
+		clust = get_fatent(mydata, clust);
 
-	sect_num = div_u64_rem(size, mydata->sect_size, &offset);
+	for (clust = 3; need && clust < end; clust++) {
+		if (!get_fatent(mydata, clust))
+			need--;
+	}
 
-	if (offset != 0)
-		sect_num++;
+	if (need) {
+		printf("Error: no space left: %llu\n", size);
+		return -ENOSPC;
+	}
 
-	if (startsect + sect_num > total_sector)
-		return -1;
 	return 0;
 }
 
@@ -964,6 +990,10 @@ set_contents(fsdata *mydata, dir_entry *dentptr, loff_t pos, __u8 *buffer,
 		debug("Invalid FAT entry\n");
 		return -1;
 	}
+
+	/* check this first, a failure must not damage an existing file */
+	if (check_free_space(mydata, curclust, filesize))
+		return -1;
 
 	if (!curclust) {
 		assert(pos == 0);
@@ -1082,7 +1112,7 @@ set_clusters:
 
 	/* Assure that curclust is valid */
 	if (!curclust) {
-		curclust = find_empty_cluster(mydata);
+		curclust = find_empty_cluster(mydata, 2);
 		set_start_cluster(mydata, dentptr, curclust);
 	} else {
 		newclust = get_fatent(mydata, curclust);
@@ -1095,12 +1125,6 @@ set_clusters:
 			debug("error: something wrong\n");
 			return -1;
 		}
-	}
-
-	/* TODO: already partially written */
-	if (check_overflow(mydata, curclust, filesize)) {
-		printf("Error: no space left: %llu\n", filesize);
-		return -1;
 	}
 
 	actsize = bytesperclust;
@@ -1331,6 +1355,13 @@ static int create_link(fat_itr *itr, char *basename, __u32 clust, __u32 size,
 	ret = fat_find_empty_dentries(itr, ndent);
 	if (ret)
 		return ret;
+	/* check this before writing a long name that would be left behind */
+	if (!clust) {
+		ret = check_free_space(itr->fsdata, 0,
+				       attr & ATTR_DIR ? 1 : size);
+		if (ret)
+			return ret;
+	}
 	if (ndent > 1) {
 		/* Set long name entries */
 		ret = fill_dir_slot(itr, basename, shortname);
@@ -2078,8 +2109,15 @@ int fat_rename(const char *old_path, const char *new_path)
 		/* store cluster of new_path since it may need to be deleted */
 		new_clust = START(new_itr->dent);
 
-		/* old_path is new_path, noop */
-		if (old_clust == new_clust) {
+		/*
+		 * old_path is new_path, noop. Empty files have no cluster to
+		 * tell them apart, so compare the directory entries instead.
+		 */
+		if (old_clust == new_clust &&
+		    (old_clust ||
+		     (old_itr->start_clust == new_itr->start_clust &&
+		      old_itr->clust == new_itr->clust &&
+		      old_itr->remaining == new_itr->remaining))) {
 			ret = 0;
 			goto exit;
 		}
@@ -2132,7 +2170,7 @@ int fat_rename(const char *old_path, const char *new_path)
 		if (ret)
 			goto exit;
 
-		ret = create_link(new_itr, l_new_basename, old_clust,
+		ret = create_link(new_itr, new_basename, old_clust,
 				  old_itr->dent->size,
 				  old_itr->dent->attr | ATTR_ARCH);
 		if (ret)

@@ -593,6 +593,15 @@ def fs_obj_rename(request, u_boot_config):
         new_rand_file('%s/test11/dir1/file1' % mount_dir)
         md5val['test11'] = file_hash('%s/test11/dir1/file1' % mount_dir)
 
+        # Test Case 12
+        check_call('mkdir -p %s/test12' % mount_dir, shell=True)
+        new_rand_file('%s/test12/file1' % mount_dir)
+
+        # Test Case 13
+        check_call('mkdir -p %s/test13' % mount_dir, shell=True)
+        check_call('touch %s/test13/empty1' % mount_dir, shell=True)
+        check_call('touch %s/test13/empty2' % mount_dir, shell=True)
+
         fsh.mk_fs()
 
     except CalledProcessError:
@@ -619,8 +628,9 @@ def fs_obj_fat(request, u_boot_config):
         volume file name.
     """
 
-    # the maximum size of a FAT12 filesystem resulting in 4084 clusters
-    MAX_FAT12_SIZE = 261695 * 1024
+    # the maximum size of a FAT12 filesystem in whole MiB, as mkfs.vfat
+    # refuses 256 MiB
+    MAX_FAT12_SIZE = 255 * 1024 * 1024
 
     # the minimum size of a FAT16 filesystem that can be created with
     # mkfs.vfat resulting in 4087 clusters
