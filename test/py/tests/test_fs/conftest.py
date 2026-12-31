@@ -628,8 +628,9 @@ def fs_obj_fat(request, u_boot_config):
         volume file name.
     """
 
-    # the maximum size of a FAT12 filesystem resulting in 4084 clusters
-    MAX_FAT12_SIZE = 261695 * 1024
+    # the maximum size of a FAT12 filesystem in whole MiB, as mkfs.vfat
+    # refuses 256 MiB
+    MAX_FAT12_SIZE = 255 * 1024 * 1024
 
     # the minimum size of a FAT16 filesystem that can be created with
     # mkfs.vfat resulting in 4087 clusters
